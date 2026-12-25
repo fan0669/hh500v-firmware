@@ -1,0 +1,3 @@
+blacklist qcserial
+blacklist option
+blacklist usb_wwan

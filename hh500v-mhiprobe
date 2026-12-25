@@ -1,0 +1,25 @@
+#!/bin/sh /etc/rc.common
+START=99
+STOP=10
+USE_PROCD=0
+
+start() {
+	(
+		mkdir -p /etc/hh500v
+		sleep 35
+		{
+			echo "=== uptime $(cat /proc/uptime)"
+			echo "usb pid=$(cat /sys/bus/usb/devices/3-1/idProduct 2>/dev/null)"
+			ls /dev/wwan* /dev/ttyUSB* 2>/dev/null
+			echo "--- at0"
+			/etc/hh500v/hh500v-at3 /dev/wwan0at0 1500 "AT" "ATI" "AT+CGMI" "AT+GSN"
+			echo "--- qcdm plain"
+			/etc/hh500v/hh500v-diag /dev/wwan0qcdm0 ver
+			/etc/hh500v/hh500v-diag /dev/wwan0qcdm0 nv 550
+			echo "--- qcdm hdlc"
+			/etc/hh500v/hh500v-qdm /dev/wwan0qcdm0 ver
+			echo "--- ttyUSB2"
+			/etc/hh500v/hh500v-at3 /dev/ttyUSB2 1200 "AT" "ATI"
+		} > /etc/hh500v/mhiprobe.log 2>&1
+	) &
+}

@@ -1,0 +1,172 @@
+#!/bin/sh /etc/rc.common
+# hh500v-wwan-up (v3, 2026-12-24)
+#
+# Bring the 5G MBIM data path up after boot.
+#
+# Root cause found 2026-12-24: if the modem is EPS-attached (AT+CGATT=1) when
+# the MBIM PACKET_SERVICE attach command is sent, the modem takes ~30 s to
+# answer (and answers FAILURE); umbim times out after 15 s.  Sending
+# AT+CGATT=0 right before the MBIM sequence makes attach/connect/config
+# succeed immediately.  After that we configure wwan0 ourselves (netifd's
+# mbim proto cannot be used for this sequence).
+START=97
+STOP=20
+USE_PROCD=0
+
+WD=/tmp/wwan-up.log
+say() { echo "$(date +%H:%M:%S) $*" >>"$WD"; }
+
+AT() { timeout 20 hh500v-at /dev/ttyUSB1 "$@" 2>/dev/null; }
+
+find_port() {
+	for d in /dev/wwan0mbim0 /dev/wwan1mbim0 /dev/wwan2mbim0 /dev/wwan3mbim0; do
+		[ -e "$d" ] && { echo "$d"; return 0; }
+	done
+	return 1
+}
+
+ensure_at() {
+	if [ ! -e /dev/ttyUSB1 ]; then
+		modprobe option 2>/dev/null
+		sleep 1
+		echo "305a 1402" > /sys/bus/usb-serial/drivers/option1/new_id 2>/dev/null
+		sleep 2
+	fi
+	# HH500V-ATPORT: led-hh500v.sh samples CSQ via /tmp/hh500v.at_port
+	[ -e /dev/ttyUSB1 ] && echo /dev/ttyUSB1 > /tmp/hh500v.at_port
+	[ -e /dev/ttyUSB1 ]
+}
+
+do_connect() {
+	port=$1
+
+	# wait for registration: C5GREG stat (5G) or CEREG stat (LTE, HH500V-LTE)
+	i=0
+	R=""
+	while [ $i -lt 30 ]; do
+		R=$(AT AT+C5GREG? AT+CEREG? 2>/dev/null | tr -d '\r')
+		if echo "$R" | grep -qE '(C5GREG|CEREG): *[0-9]+, *(1|5)(,|$)'; then
+			say "registered"; break
+		fi
+		sleep 3
+		i=$((i + 1))
+	done
+
+	# detach the PS first, else MBIM PACKET_SERVICE attach times out
+	AT AT+CGATT=0 >/dev/null
+	timeout 20 umbim -n -d "$port" caps >/dev/null 2>&1
+
+	out=$(timeout 40 umbim -v -n -t 3 -d "$port" attach 2>&1)
+	say "attach: $(echo "$out" | grep -E 'status_code|packetservicestate' | tr '\n' ' ')"
+	if ! echo "$out" | grep -q 'packetservicestate: 0002'; then
+		say "attach failed"; return 1
+	fi
+
+	out=$(timeout 60 umbim -v -n -t 4 -d "$port" connect 3gnet 2>&1)
+	say "connect: $(echo "$out" | grep -E 'status_code|activationstate' | tr '\n' ' ')"
+	if ! echo "$out" | grep -q 'activationstate: 0001'; then
+		say "connect failed"; return 1
+	fi
+
+	cfg=$(timeout 30 umbim -v -n -t 5 -d "$port" config 2>&1)
+	echo "$cfg" >>"$WD"
+	v4=$(echo "$cfg" | sed -n 's/.*ipv4address: *//p' | head -1)
+	gw=$(echo "$cfg" | sed -n 's/.*ipv4gateway: *//p' | head -1)
+	d1=$(echo "$cfg" | sed -n 's/.*ipv4dnsserver: *//p' | sed -n '1p')
+	d2=$(echo "$cfg" | sed -n 's/.*ipv4dnsserver: *//p' | sed -n '2p')
+	v6=$(echo "$cfg" | sed -n 's/.*ipv6address: *//p' | head -1)
+	gw6=$(echo "$cfg" | sed -n 's/.*ipv6gateway: *//p' | head -1)
+
+	ip link set wwan0 up
+	ip addr flush dev wwan0 2>/dev/null
+	[ -n "$v4" ] && ip addr add "$v4" dev wwan0
+	[ -n "$gw" ] && ip route replace default via "$gw" dev wwan0
+	[ -n "$v6" ] && ip -6 addr add "$v6" dev wwan0 nodad 2>/dev/null
+	[ -n "$gw6" ] && ip -6 route replace default via "$gw6" dev wwan0 2>/dev/null
+	say "addr $v4 gw $gw"
+
+	if [ -n "$d1" ]; then
+		mkdir -p /tmp/resolv.conf.d
+		printf 'nameserver %s\n' "$d1" > /tmp/resolv.conf.d/resolv.conf.auto
+		[ -n "$d2" ] && printf 'nameserver %s\n' "$d2" >> /tmp/resolv.conf.d/resolv.conf.auto
+		killall -HUP dnsmasq 2>/dev/null
+	fi
+	return 0
+}
+
+bringup() {
+	: >"$WD"
+	say "waiting for an MHI MBIM port"
+
+	i=0
+	port=""
+	while [ $i -lt 90 ]; do
+		i=$((i + 1))
+		port=$(find_port)
+		[ -n "$port" ] && break
+		sleep 5
+	done
+
+	if [ -z "$port" ]; then
+		say "no /dev/wwan*mbim0 after 450s (modem not on pcie?)"
+		return 1
+	fi
+	say "port=$port; letting the modem settle"
+	sleep 90
+
+	ensure_at || say "WARN: no AT port"
+
+	# 5G SA (2026-12-25): keep the default SA/NSA mode — do NOT lock LTE.
+	# (An LTE lock was briefly used on 12-24 when the SA call was released
+	# after ~12 s; SA is stable again with the default mode.)
+	if [ -e /dev/ttyUSB1 ]; then
+		AT AT+ZNRMODE=0 >/dev/null
+		AT AT+ZSNT=0,0,0 >/dev/null
+	fi
+
+	try=0
+	while [ $try -lt 4 ]; do
+		try=$((try + 1))
+		say "connect attempt $try"
+		if do_connect "$port"; then
+			date +%s > /tmp/wwan-up.time
+			say "wwan up on $port"
+			return 0
+		fi
+		sleep 20
+	done
+	say "wwan bring-up failed"
+	# If the MHI port vanished mid-boot (USB disconnect at ~83 s, then
+	# "failed to resume device: -5" + "Recovery failed: -25" at ~97-101 s),
+	# a plain reboot is the only recovery seen to work.  Do it once per boot.
+	if [ ! -e "$port" ] && [ ! -e /tmp/wwan-rebooted ]; then
+		touch /tmp/wwan-rebooted
+		say "MHI port gone; rebooting once to retry"
+		sync
+		reboot
+	fi
+	return 1
+}
+
+gate_and_bringup() {
+	# AT mode: the user armed a no-data AT window (see hh500v-at-mode.sh)
+	if [ "$(cat /etc/hh500v.at-mode 2>/dev/null)" = "at" ]; then
+		say "AT mode armed (/etc/hh500v.at-mode), holding wwan down"
+		i=0
+		while [ $i -lt 60 ]; do
+			i=$((i + 1))
+			[ "$(cat /etc/hh500v.at-mode 2>/dev/null)" = "at" ] || break
+			sleep 10
+		done
+		if [ "$(cat /etc/hh500v.at-mode 2>/dev/null)" = "at" ]; then
+			say "still in AT mode, leaving wwan down"
+			return 0
+		fi
+		say "AT window finished, bringing wwan up"
+	fi
+	bringup
+}
+
+boot() { ( gate_and_bringup ) >/dev/null 2>&1 & }
+start() { ( gate_and_bringup ) >/dev/null 2>&1 & }
+stop() { rm -f "$WD"; }
