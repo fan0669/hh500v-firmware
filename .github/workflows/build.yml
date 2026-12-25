@@ -140,8 +140,8 @@ jobs:
           fi
           echo "=== required packages ==="
           miss=0
-          for p in luci-app-openclash luci-app-passwall qmodem luci-app-modemband \
-                   luci-app-UUGameAcc mihomo nikki daed tailscale zerotier; do
+          for p in luci-app-openclash luci-app-passwall2 qmodem luci-app-modemband \
+                   luci-app-UUGameAcc daed luci-app-daed tailscale zerotier; do
             if grep -q "^CONFIG_PACKAGE_$p=y" .config; then
               echo "OK   $p"
             else
@@ -152,6 +152,14 @@ jobs:
           [ "$miss" -le 3 ] || { echo "!! too many missing"; exit 1; }
           grep -q "^CONFIG_PACKAGE_daed=y" .config || { echo "!! daed not in .config"; exit 1; }
           grep -q "^CONFIG_PACKAGE_luci-app-daed=y" .config || { echo "!! luci-app-daed not in .config"; exit 1; }
+          echo "=== one proxy of each kind only ==="
+          for p in luci-app-passwall sing-box mihomo nikki luci-app-nikki luci-app-homeproxy luci-app-mihomo; do
+            if grep -q "^CONFIG_PACKAGE_$p=y" .config; then
+              echo "!! unexpected proxy package: $p"; exit 1
+            fi
+          done
+          grep -q "^CONFIG_PACKAGE_luci-app-passwall2_Basic_Core_Xray=y" .config || \
+            { echo "!! passwall2 core is not Xray (sing-box would come back)"; exit 1; }
 
       - name: Download
         run: |
@@ -168,6 +176,7 @@ jobs:
           mkdir -p out
           find openwrt/bin/targets -name '*hh500v*' -exec cp -v {} out/ \; || true
           ls -lh out
+          stat -c '%s %n' out/*sysupgrade.bin || true
 
       - uses: actions/upload-artifact@v4
         with:
