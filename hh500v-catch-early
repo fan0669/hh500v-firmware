@@ -1,6 +1,0 @@
-#!/bin/sh /etc/rc.common
-START=02
-STOP=99
-start() {
-	( sh /root/catch_early.sh >/dev/null 2>&1 & ) &
-}
