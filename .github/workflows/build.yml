@@ -93,6 +93,17 @@ jobs:
           cp -r custom-packages/* openwrt/package/custom/
           find openwrt/package/custom -name Makefile
 
+      - name: Files overlay (HH500V custom files)
+        run: |
+          set -e
+          mkdir -p openwrt/files
+          cp -a files/. openwrt/files/
+          # GitHub web upload loses the exec bit: restore it for scripts
+          find openwrt/files -type f \( -path '*/etc/init.d/*' -o -path '*/usr/bin/*' \
+            -o -path '*/sbin/*' -o -path '*/lib/preinit/*' -o -name '*.sh' \) -exec chmod 755 {} \;
+          echo "=== files overlay ==="
+          find openwrt/files -type f | wc -l
+
       - name: Feeds
         run: |
           cd openwrt
@@ -119,6 +130,14 @@ jobs:
           echo "=== device ==="
           grep -E "CONFIG_TARGET_qualcommax_ipq807x_DEVICE_tcl_linkhub-hh500v" .config || \
             { echo "!! device not selected"; exit 1; }
+          echo "=== kernel BTF (dae) ==="
+          for k in CONFIG_KERNEL_DEBUG_INFO=y CONFIG_KERNEL_DEBUG_INFO_BTF=y \
+                   CONFIG_KERNEL_KPROBES=y CONFIG_KERNEL_BPF_EVENTS=y; do
+            grep -q "^$k$" .config || { echo "!! missing $k (BTF/BPF off -> daed will be dropped)"; exit 1; }
+          done
+          if grep -q "^CONFIG_KERNEL_DEBUG_INFO_REDUCED=y" .config; then
+            echo "!! CONFIG_KERNEL_DEBUG_INFO_REDUCED is y (BTF needs it off)"; exit 1
+          fi
           echo "=== required packages ==="
           miss=0
           for p in luci-app-openclash luci-app-passwall qmodem luci-app-modemband \
@@ -131,6 +150,8 @@ jobs:
           done
           echo "missing=$miss (allow <=3)"
           [ "$miss" -le 3 ] || { echo "!! too many missing"; exit 1; }
+          grep -q "^CONFIG_PACKAGE_daed=y" .config || { echo "!! daed not in .config"; exit 1; }
+          grep -q "^CONFIG_PACKAGE_luci-app-daed=y" .config || { echo "!! luci-app-daed not in .config"; exit 1; }
 
       - name: Download
         run: |

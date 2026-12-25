@@ -1,0 +1,39 @@
+#!/bin/sh
+# /sbin/reboot on the TCL LINKHUB HH500V (IPQ8072A / Qualcomm IPQ807x).
+#
+# The stock reboot(2) path does not work on this board. `reboot`, `reboot -f` and
+# SysRq-b all leave it powered but unreachable for ~500 s (measured 499 s, 498 s,
+# 498 s on 2026-11-07, with the MBIM data session up); procd stays alive through
+# the hang and keeps feeding /dev/watchdog, so even the hardware watchdog does
+# not fire. Nothing resets the SoC.
+#
+# What does work is letting the kernel die: nobody pings qcom_wdt any more, its
+# 30 s timer expires and the SoC is reset for real. Measured end to end:
+# 126 s (6 s of it the panic itself, ~80 s the boot afterwards).
+#
+# So this wrapper turns `reboot` into "sync, then panic", which is what
+# hh500v-reboot.sh does. Reachable the same way it always was, just faster.
+#
+# Escape hatches:
+#   /etc/hh500v-stock-reboot      file exists  -> run busybox reboot instead
+#   HH500V_STOCK_REBOOT=1         env var set  -> run busybox reboot instead
+# Note `poweroff`/`halt` are NOT wrapped: they still take the stock path (which
+# also hangs on this SoC, so prefer cutting the power).
+
+if [ -e /etc/hh500v-stock-reboot ] || [ -n "$HH500V_STOCK_REBOOT" ]; then
+	exec /bin/busybox reboot "$@"
+fi
+
+# sysupgrade calls `reboot -f` after it has written and synced the image, so the
+# panic path is safe there too - and far better than an 8 minute hang.
+for a in "$@"; do
+	case "$a" in
+	-p|--poweroff)
+		exec /bin/busybox reboot "$@"
+		;;
+	esac
+done
+
+[ -x /usr/bin/hh500v-reboot.sh ] || exec /bin/busybox reboot "$@"
+
+exec /usr/bin/hh500v-reboot.sh --now

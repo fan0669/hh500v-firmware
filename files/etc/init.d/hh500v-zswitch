@@ -1,0 +1,35 @@
+#!/bin/sh /etc/rc.common
+# One-shot: wait for the module AT port to appear, then immediately push the
+# composition back to MBIM (and optionally run extra commands).
+START=41
+
+LOG=/etc/hh500v-zswitch.log
+BIN=/usr/bin/hh500v-at
+CMD=/etc/hh500v-imei-cmds
+
+start() {
+	echo "=== $(date) boot, waiting for /dev/ttyUSB2" >> "$LOG"
+	i=0
+	while [ $i -lt 150 ]; do
+		[ -c /dev/ttyUSB2 ] && break
+		i=$((i+1))
+		sleep 2
+	done
+	if [ ! -c /dev/ttyUSB2 ]; then
+		echo "!! /dev/ttyUSB2 never appeared" >> "$LOG"
+		return 0
+	fi
+	echo "port appeared after $((i*2)) s" >> "$LOG"
+	sleep 3
+
+	echo '--- restore composition to MBIM' >> "$LOG"
+	"$BIN" /dev/ttyUSB2 "AT+ZSWITCH=8" "AT+ZSWITCH?" >> "$LOG" 2>&1
+
+	if [ -f "$CMD" ]; then
+		echo '--- extra commands' >> "$LOG"
+		"$BIN" /dev/ttyUSB2 $(cat "$CMD" | tr '\n' ' ') >> "$LOG" 2>&1
+	fi
+	echo '=== done' >> "$LOG"
+}
+
+stop() { :; }

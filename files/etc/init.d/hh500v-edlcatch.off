@@ -1,0 +1,27 @@
+#!/bin/sh /etc/rc.common
+START=10
+STOP=90
+USE_PROCD=0
+LOG=/root/edlcatch.log
+run_catch() {
+	: > $LOG
+	echo "[$(date +%T)] boot catch start" >> $LOG
+	i=0
+	while [ $i -lt 180 ]; do
+		if [ -d /sys/bus/usb/devices/3-1 ]; then
+			echo "[$(date +%T)] module appeared after ${i}s pid=$(cat /sys/bus/usb/devices/3-1/idProduct 2>/dev/null)" >> $LOG
+			break
+		fi
+		i=$((i+1)); sleep 1
+	done
+	[ -d /sys/bus/usb/devices/3-1 ] || { echo "module never appeared" >> $LOG; return; }
+	for m in qcserial usb_wwan option usbserial; do rmmod $m 2>/dev/null; done
+	echo "[$(date +%T)] drivers removed, trying vendor loader" >> $LOG
+	/usr/bin/hh500v-edl upload /root/vendor_fh.bin 32772 >> $LOG 2>&1
+	echo "[$(date +%T)] vendor attempt finished" >> $LOG
+	sleep 2
+	/usr/bin/hh500v-edl upload /root/ld_pinsu.bin 32772 >> $LOG 2>&1
+	echo "[$(date +%T)] all done" >> $LOG
+}
+start() { run_catch & }
+stop() { true; }

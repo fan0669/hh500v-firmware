@@ -1,0 +1,21 @@
+#!/bin/sh /etc/rc.common
+# Keep the module powered from the very beginning of the host boot so its
+# PCIe endpoint is already waiting when qcom-pcie trains the link.
+START=01
+STOP=99
+USE_PROCD=0
+
+start() {
+	i=0
+	while [ $i -lt 30 ]; do
+		[ -e /sys/class/gpio/modem_power/value ] && break
+		i=$((i+1))
+		sleep 1
+	done
+	echo 1 > /sys/class/gpio/modem_edl/value 2>/dev/null
+	echo 1 > /sys/class/gpio/modem_power/value 2>/dev/null
+	echo 1 > /sys/class/gpio/modem_reset/value 2>/dev/null
+	logger -t hh500v-power "modem rails on"
+}
+
+boot() { start; }

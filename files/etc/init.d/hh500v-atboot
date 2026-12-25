@@ -1,0 +1,34 @@
+#!/bin/sh /etc/rc.common
+# probe module AT right after boot, log result (AT window is short)
+START=45
+USE_PROCD=0
+
+start() {
+	(
+		sleep 25
+		LOG=/etc/hh500v-atboot.log
+		: > $LOG
+		echo "[$(date +%T)] pid=$(cat /sys/bus/usb/devices/3-1/idProduct 2>/dev/null) prod=$(cat /sys/bus/usb/devices/3-1/product 2>/dev/null)" >> $LOG
+		modprobe usb_wwan 2>/dev/null
+		modprobe option 2>/dev/null
+		modprobe option1 2>/dev/null
+		modprobe qcserial 2>/dev/null
+		echo "305a 1421" > /sys/bus/usb-serial/drivers/option1/new_id 2>/dev/null
+		for i in 0 1 2 3 4; do echo "3-1:1.$i" > /sys/bus/usb/drivers/option/bind 2>/dev/null; done
+		n=0
+		while [ $n -lt 20 ]; do
+			for d in /dev/ttyUSB2 /dev/ttyUSB1; do
+				[ -c "$d" ] || continue
+				out=$(timeout 12 /etc/hh500v/hh500v-at3 "$d" 2000 "AT" "ATI" 2>&1)
+				echo "== $d" >> $LOG
+				echo "$out" >> $LOG
+				case "$out" in
+					*OK*) n=20; break ;;
+				esac
+			done
+			n=$((n+1))
+			sleep 3
+		done
+		echo "[$(date +%T)] done" >> $LOG
+	) &
+}
