@@ -54,32 +54,18 @@ jobs:
           echo "=== new binding markers (expect 0) ==="
           grep -c "uniphy0" "$D" || echo 0
 
-      - name: MHI into kernel (24.10 has no kmod-mhi packages)
+      - name: MHI stays modular (do NOT build MHI into vmlinux)
         run: |
-          python3 - <<'PY'
-          p = "openwrt/target/linux/qualcommax/image/ipq807x.mk"
-          s = open(p).read()
-          old = ("DEVICE_PACKAGES := ipq-wifi-tcl_linkhub-hh500v kmod-mhi-pci-generic \\\n"
-                 "\t\tkmod-mhi-wwan-ctrl kmod-mhi-wwan-mbim")
-          new = "DEVICE_PACKAGES := ipq-wifi-tcl_linkhub-hh500v"
-          if old in s:
-              s = s.replace(old, new)
-              open(p, "w").write(s)
-              print("DEVICE_PACKAGES: kmod-mhi removed")
-          else:
-              print("WARNING: DEVICE_PACKAGES pattern not found")
-          PY
-          cat >> openwrt/target/linux/qualcommax/config-6.6 <<'EOF'
-          CONFIG_WWAN=y
-          CONFIG_MHI_BUS=y
-          CONFIG_MHI_BUS_PCI_GENERIC=y
-          CONFIG_MHI_WWAN_CTRL=y
-          CONFIG_MHI_WWAN_MBIM=y
-          EOF
-          echo "=== config-6.6 tail ==="
-          tail -6 openwrt/target/linux/qualcommax/config-6.6
-          echo "=== device packages ==="
-          grep -A2 "DEVICE_PACKAGES := ipq-wifi-tcl" openwrt/target/linux/qualcommax/image/ipq807x.mk
+          set -e
+          # Keep apply-port.py's DEVICE_PACKAGES:
+          #   kmod-mhi-pci-generic / kmod-mhi-wwan-ctrl / kmod-mhi-wwan-mbim
+          grep -n "DEVICE_PACKAGES := ipq-wifi-tcl_linkhub-hh500v" openwrt/target/linux/qualcommax/image/ipq807x.mk
+          # Stock 24.10.6 loads mhi_pci_generic.ko late (S99hh500v-mhiprobe, ~74s) and keeps it
+          # blacklisted (05-blacklist-mhi) until then. A builtin mhi probes at t=0, then the modem
+          # hold/reset makes the modem USB-disconnect and the builtin mhi hangs (watchdog loop).
+          if grep -q "^CONFIG_MHI_" openwrt/target/linux/qualcommax/config-6.6; then
+            echo "!! MHI forced into kernel config-6.6 -> must stay module"; exit 1
+          fi
 
       - name: MHI 6.6 backport patch
         run: |
@@ -160,6 +146,11 @@ jobs:
           done
           grep -q "^CONFIG_PACKAGE_luci-app-passwall2_Basic_Core_Xray=y" .config || \
             { echo "!! passwall2 core is not Xray (sing-box would come back)"; exit 1; }
+          echo "=== MHI must be modules ==="
+          for k in CONFIG_PACKAGE_kmod-mhi-pci-generic=y CONFIG_PACKAGE_kmod-mhi-wwan-ctrl=y \
+                   CONFIG_PACKAGE_kmod-mhi-wwan-mbim=y; do
+            grep -q "^$k$" .config || { echo "!! missing $k (kmod-mhi dropped -> MHI would not be modular)"; exit 1; }
+          done
 
       - name: Download
         run: |
