@@ -1,8 +1,0 @@
-#!/bin/sh
-# HH500V: enable the custom services on first boot / after sysupgrade
-for s in hh500v-power hh500v-at-port hh500v-mbimprox hh500v-pcie-rescan \
-         hh500v-wwan-up hh500v-leds hh500v-modwatch \
-         qmodem-smsd ubus-at-daemon sms_forwarder my_new_sms; do
-	[ -x "/etc/init.d/$s" ] && /etc/init.d/$s enable 2>/dev/null
-done
-exit 0

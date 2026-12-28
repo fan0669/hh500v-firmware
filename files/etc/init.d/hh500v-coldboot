@@ -30,31 +30,9 @@ say() { echo "$(date +%H:%M:%S) $*" >>"$LOG"; }
 
 have_modem() { [ -d /sys/bus/pci/devices/0000:01:00.0 ]; }
 
-# USB composition of the module: 305a:1421 is the RMNET+MHI one (PCIe data
-# path), 305a:1405 is the USB-MBIM fallback the module picks when its own
-# firmware could not bring the PCIe link up in time. Rescanning the PCIe bus
-# while the module sits in 1405 makes mhi_pci_generic probe a half-armed
-# endpoint and hangs the kernel (D3hot -> D0 fails, watchdog + 1 GB dump), so
-# that path must be avoided and a warm restart used instead.
-modem_usb_pid() {
-	for d in /sys/bus/usb/devices/3-1 /sys/bus/usb/devices/*/; do
-		case "$(cat "$d/idVendor" 2>/dev/null)" in
-		305a) cat "$d/idProduct" 2>/dev/null; return 0 ;;
-		esac
-	done
-	return 1
-}
-
 # last chance before restarting: a plain rescan, then a driver unbind/bind if
 # qcom-pcie happens to be a module (it is built in at the moment, this is cheap)
 try_pcie_recover() {
-	pid=$(modem_usb_pid)
-	case "$pid" in
-	1405|1402)
-		say "module is in USB composition $pid - not rescanning pcie (that hangs the kernel)"
-		return 1
-		;;
-	esac
 	i=0
 	while [ $i -lt 3 ]; do
 		i=$((i + 1))
@@ -104,15 +82,6 @@ guard() {
 			rm -f "$MARK"
 			return 0
 		fi
-		# the module is already up, just not on pcie: waiting longer cannot help
-		case "$(modem_usb_pid)" in
-		1405|1402)
-			if [ $i -ge 18 ]; then
-				say "module up as USB composition $(modem_usb_pid) after $((i * 5))s, pcie link is lost for this boot"
-				break
-			fi
-			;;
-		esac
 	done
 
 	if [ -f "$MARK" ]; then

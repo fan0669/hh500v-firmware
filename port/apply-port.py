@@ -67,19 +67,17 @@ def insert_before_last(text, needle, block):
 
 
 # ---------------------------------------------------------------- 1. DTS
-# 24.10 把设备 DTS 放在 files/arch/arm64/boot/dts/qcom/，
-# 而 main 已经改到 target/linux/qualcommax/dts/，所以两边路径不同。
-DTS_SRC_MAIN = "target/linux/qualcommax/dts/ipq8072-linkhub-hh500v.dts"
-DTS_DST_2410 = "target/linux/qualcommax/files/arch/arm64/boot/dts/qcom/ipq8072-linkhub-hh500v.dts"
-log("download DTS")
-if os.path.exists(os.path.join(ROOT, DTS_DST_2410)):
+# 重要：必须用【原版提交 ac8b5526bc】里的 DTS。
+# main 的 DTS 已改成新 DSA/uniphy 绑定（uniphy0 / pcs-handle），6.6 内核没有这些节点；
+# 原版用 dp4/dp6_syn + qcom,port_phyinfo，与 24.10（nss-dp）匹配。
+DTS_REL = "target/linux/qualcommax/files/arch/arm64/boot/dts/qcom/ipq8072-linkhub-hh500v.dts"
+DTS_PINNED = ("https://raw.githubusercontent.com/openwrt/openwrt/ac8b5526bc/"
+              + DTS_REL)
+log("download DTS (pinned to ac8b5526bc, old ESS binding)")
+if os.path.exists(os.path.join(ROOT, DTS_REL)):
     log("DTS already present, skip download")
 else:
-    try:
-        dts = fetch(RAW_MAIN + DTS_SRC_MAIN)
-    except Exception:  # noqa: BLE001
-        dts = fetch(RAW_MAIN + "target/linux/qualcommax/files/arch/arm64/boot/dts/qcom/ipq8072-linkhub-hh500v.dts")
-    write(DTS_DST_2410, dts)
+    write(DTS_REL, fetch(DTS_PINNED))
 
 # ------------------------------------------------------- 2. ipq807x.mk 条目
 MK_REL = "target/linux/qualcommax/image/ipq807x.mk"
@@ -140,19 +138,33 @@ if "tcl,linkhub-hh500v" not in t:
     write(p, head + sep + tail)
     log("02_network: added (if + mac)")
 
+# 注意：11-ath11k-caldata 的结构是
+#   case "$FIRMWARE" in
+#   "ath11k/IPQ8074/hw2.0/cal-ahb-c000000.wifi.bin")
+#           case "$board" in
+#           ...
+#           esac
+# 所以必须插到**内层** case "$board" 里；插到文件最后一个 esac 之前会落到
+# 外层 case 的兜底分支之后，永远不会被执行（这是 v1 固件 WiFi 起不来的原因）。
 CAL = (
     "tcl,linkhub-hh500v)\n"
     f"{TABBED}caldata_extract \"0:ART\" 0x1000 0x20000\n"
-    f"{TABBED}ath11k_patch_mac $(mtd_get_mac_binary \"0:ART\" 0x5e29c) 0\n"
-    f"{TABBED}ath11k_patch_mac $(mtd_get_mac_binary \"0:ART\" 0x5e2a2) 1\n"
-    f"{TABBED}ath11k_set_macflag\n"
     "\t;;\n"
 )
 p = "target/linux/qualcommax/ipq807x/base-files/etc/hotplug.d/firmware/11-ath11k-caldata"
 t = read(p)
 if "tcl,linkhub-hh500v" not in t:
-    write(p, insert_before_last(t, "esac", CAL))
-    log("11-ath11k-caldata: added")
+    fw_anchor = '"ath11k/IPQ8074/hw2.0/cal-ahb-c000000.wifi.bin")'
+    board_anchor = 'case "$board" in'
+    i = t.find(fw_anchor)
+    j = t.find(board_anchor, i) if i >= 0 else -1
+    if j >= 0:
+        k = j + len(board_anchor)
+        t = t[:k] + "\n" + CAL + t[k:]
+        write(p, t)
+        log("11-ath11k-caldata: added (inner case)")
+    else:
+        log("11-ath11k-caldata: anchors not found (skipped)")
 
 # --------------------------------------------- 4. uboot-envtools：APPSBLENV
 # 24.10 的路径是 package/boot/uboot-envtools/...，main 改名成 uboot-tools/...，两者都试

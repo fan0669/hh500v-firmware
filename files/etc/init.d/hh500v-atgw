@@ -8,7 +8,7 @@ PROG=/usr/bin/hh500v-atgw
 
 # Four ports, four clients - see 98-hh500v-qmodem for the map:
 #   ttyUSB0  aux clients (sms-tool-js, modemband, 3ginfo)
-#   ttyUSB1  spare / qmodem-smsd URC reade
+#   ttyUSB1  qmodem-smsd URC reader (override_at_port)
 #   ttyUSB2  QModem at_port
 #   ttyUSB3  qmodem-smsd command batch (sms_at_port)
 # Every one of them is answered from the same SMS store, so no two clients
@@ -16,24 +16,17 @@ PROG=/usr/bin/hh500v-atgw
 # gateway's answers and qmodem.sms list failed ~1 call in 3.)
 LINKS="/dev/ttyUSB0 /dev/ttyUSB1 /dev/ttyUSB2 /dev/ttyUSB3"
 
-# The boot-time AT window (hh500v-at-port.sh, START=40) is the only moment the
-# real module still answers AT, and it needs these exact device nodes.  So we
-# start right after it - it drops /tmp/hh500v-atdone when it is finished.
-#
-# We used to wait for the MBIM session instead, which meant the LuCI modem
-# pages (3ginfo / QModem) showed "no data" for the first ~3 minutes after every
-# boot: with the session up every AT port is dead, and the gateway that answers
-# in its place was not running yet.  Starting at the end of the AT window makes
-# those pages work from about one minute after power-on.
-ATDONE=/tmp/hh500v-atdone
-
 start_service() {
 	[ -x "$PROG" ] || return 0
+	# only useful once the data session is up: before that the real modem
+	# still answers on /dev/ttyUSB2 and the boot-time AT window needs it
 	procd_open_instance atgw
 	procd_set_param command /bin/sh -c '
 		i=0
-		while [ $i -lt 120 ]; do
-			[ -e '"$ATDONE"' ] && break
+		while [ $i -lt 300 ]; do
+			if ifstatus wwan 2>/dev/null | grep -q "\"up\": true"; then
+				break
+			fi
 			sleep 2
 			i=$((i+1))
 		done

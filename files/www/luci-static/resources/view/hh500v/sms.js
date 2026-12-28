@@ -10,9 +10,9 @@ function run(args) {
 	});
 }
 
-/* 让模组清空它自己的短信存储是两步的事：AT 只在 MBIM 会话打开之前活着，
- * 所以这里只能把任务排进队列，由 hh500v-at-port.sh 在下次开机窗口里跑
- * AT+CMGD=1,4。 */
+/* Asking the module to empty its own message store is a two-step thing: AT is
+ * only alive before the MBIM session opens, so we can only queue the job here
+ * and hh500v-at-port.sh runs AT+CMGD=1,4 during the next boot window. */
 function simclear(args) {
 	return fs.exec('/usr/bin/hh500v-sim-clear.sh', args).then(function (res) {
 		return res && res.stdout ? res.stdout : '';
@@ -39,12 +39,12 @@ return view.extend({
 		let parsed;
 		try { parsed = JSON.parse(msgs); } catch (e) { parsed = { total: 0, messages: [] }; }
 		let messages = parsed.messages || [];
-		let self = this;
 
 		let rows = messages.map(function (m) {
-			/* m.when 是短信里自带的时间（GSM 03.40 SCTS），m.epoch 是我们写库的时间；
-			 * 从 SIM 导入的那些共用一个 epoch，看时间会很奇怪，所以显示短信时间，
-			 * 入库时间放在 tooltip 里 */
+			/* m.when is the timestamp inside the SMS itself (GSM 03.40 SCTS),
+			 * m.epoch is when we wrote the row - messages imported from the SIM
+			 * all share one epoch, which is confusing, so show the SMS time and
+			 * keep the import time in the tooltip */
 			let stamp = (m.when && m.when != '-') ? m.when : when(m.epoch);
 
 			return E('tr', { 'class': 'tr' }, [
@@ -54,7 +54,7 @@ return view.extend({
 				E('td', { 'class': 'td' }, [
 					E('button', {
 						'class': 'btn cbi-button cbi-button-remove',
-						'click': ui.createHandlerFn(self, function () {
+						'click': ui.createHandlerFn(this, function () {
 							return run(['delete', m.id]).then(function () {
 								window.location.reload();
 							});
@@ -67,7 +67,7 @@ return view.extend({
 		if (!rows.length) {
 			rows.push(E('tr', { 'class': 'tr' }, [
 				E('td', { 'class': 'td', 'colspan': 4 },
-					E('em', {}, '还没收到短信。新短信到达时会自动出现在这里。'))
+					E('em', {}, '还没有收到短信。新短信到达时会自动出现在这里。'))
 			]));
 		}
 
@@ -81,10 +81,9 @@ return view.extend({
 			E('div', { 'class': 'cbi-page-actions' }, [
 				E('button', {
 					'class': 'btn cbi-button cbi-button-action',
-					'click': ui.createHandlerFn(self, function () {
+					'click': ui.createHandlerFn(this, function () {
 						return run([]).then(function (txt) {
-							let p;
-							try { p = JSON.parse(txt); } catch (e) { p = { total: 0 }; }
+							let p = JSON.parse(txt);
 							ui.addNotification(null,
 								E('p', {}, '已刷新，共 ' + (p.total || 0) + ' 条'), 'info');
 							window.location.reload();
@@ -94,7 +93,7 @@ return view.extend({
 				' ',
 				E('button', {
 					'class': 'btn cbi-button cbi-button-reset',
-					'click': ui.createHandlerFn(self, function () {
+					'click': ui.createHandlerFn(this, function () {
 						return run(['clear']).then(function () {
 							window.location.reload();
 						});
@@ -105,26 +104,24 @@ return view.extend({
 				E('button', {
 					'class': 'btn cbi-button cbi-button-remove',
 					'disabled': queued ? 'disabled' : null,
-					'click': ui.createHandlerFn(self, function () {
+					'click': ui.createHandlerFn(this, function () {
 						if (!confirm('清空 SIM 卡上的全部短信？\n\n' +
 						             '· 本机记录会保留（只是历史日志）\n' +
 						             '· 真正执行要等下次开机（AT 只在开机窗口可用）\n' +
 						             '· 排好后用 hh500v-reset.sh 重启即生效'))
 							return;
 
-						return simclear(['request']).then(function () {
+						return simclear(['request']).then(function (out) {
 							ui.addNotification(null, E('p', {},
-								'已安排：下次开机时执行 AT+CMGD=1,4。反悔就点“取消”，' +
-								'重启用 /usr/bin/hh500v-reset.sh'), 'info');
+								'已安排：下次开机时执行 AT+CMGD=1,4。重启用 /usr/bin/hh500v-reset.sh'), 'info');
 							window.location.reload();
 						});
 					})
 				}, queued ? '已安排清空 SIM（重启后执行）' : '清空 SIM 卡'),
-				' ',
 				queued
 					? E('button', {
 						'class': 'btn cbi-button cbi-button-neutral',
-						'click': ui.createHandlerFn(self, function () {
+						'click': ui.createHandlerFn(this, function () {
 							return simclear(['cancel']).then(function () {
 								window.location.reload();
 							});
@@ -132,6 +129,10 @@ return view.extend({
 					}, '取消')
 					: ''
 			]),
+			E('div', { 'class': 'cbi-map-descr' },
+				'注：SIM 卡里的短信是模组自己存的（+CPMS: "SM"），这里清的是卡上的那份；' +
+				'本页表格是本机的收信日志，清卡不会删它。上次执行结果见 /etc/hh500v-sim-clear.log')
+		]);
 			E('table', { 'class': 'table' }, [
 				E('tr', { 'class': 'tr table-titles' }, [
 					E('th', { 'class': 'th' }, '短信时间'),
@@ -139,10 +140,7 @@ return view.extend({
 					E('th', { 'class': 'th' }, '内容'),
 					E('th', { 'class': 'th' }, '操作')
 				])
-			].concat(rows)),
-			E('div', { 'class': 'cbi-map-descr' },
-				'注：SIM 卡里的短信是模组自己存的（CPMS: "SM"），这里清的是卡上那份；' +
-				'本页表格是本机的收信日志，清卡不会删它。上次执行结果见 /etc/hh500v-sim-clear.log')
+			].concat(rows))
 		]);
 	},
 

@@ -66,8 +66,8 @@ fi
 #    3GPP mapping: -113 + 2*csq.
 #
 # b) SEC (the netifd section it uses for RX/TX/uptime/temperature). It guesses
-#    it by walking /sys/class/tty|usbmisc and grepping `uci show network` fo
-#    the node name. Our modem is `option device '/dev/wwan0mbim0'`, which neve
+#    it by walking /sys/class/tty|usbmisc and grepping `uci show network` for
+#    the node name. Our modem is `option device '/dev/wwan0mbim0'`, which never
 #    matches the tty nodes it walks, so SEC stays empty -> the page says
 #    "waiting for connection data" and RX/TX/uptime are all "-".
 if grep -q 'HH500V-RSSI' "$S"; then
@@ -108,25 +108,5 @@ if [ -f "$JS" ]; then
 			echo "!! 3ginfo SCC trim incomplete - restoring backup"
 			[ -f "$JS.orig-hh500v" ] && cp -f "$JS.orig-hh500v" "$JS"
 		fi
-	fi
-fi
-
-# ---- 5) TAC: fill in tac_dec so 跟踪区域码 is not "-" ------------------------
-# 3ginfo reads +CEREG, keeps the TAC as hex and converts it into TAC_HEX with
-# `printf %d` - but the JSON only emits tac_dec and tac_hex, and TAC_DEC is
-# never assigned anywhere, so the page always printed "-". Assign both: keep the
-# hex spelling in tac_hex, put the decimal in tac_dec.
-if grep -q 'HH500V-TACDEC' "$S"; then
-	echo "3ginfo tac_dec already patched"
-else
-	[ -f "$S.orig" ] || cp "$S" "$S.orig"
-	sed -i \
-		-e 's|^\tTAC_HEX=\$(printf %d 0x\$TAC)$|\t# HH500V-TACDEC: tac_hex keeps the hex spelling, tac_dec the decimal one\n\tTAC_DEC=$(printf %d 0x$TAC)\n\tTAC_HEX=$TAC|' \
-		-e 's|^\tTAC_HEX="-"$|\tTAC_HEX="-"\n\tTAC_DEC="-"|' \
-		"$S"
-	if grep -q 'HH500V-TACDEC' "$S"; then
-		echo "3ginfo tac_dec patched"
-	else
-		echo "!! 3ginfo tac_dec anchor missing - left untouched"
 	fi
 fi

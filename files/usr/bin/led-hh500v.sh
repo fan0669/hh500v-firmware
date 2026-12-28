@@ -118,17 +118,12 @@ modem_present() {
 }
 
 wan_online() {
-	ifstatus wwan 2>/dev/null | grep -q '"up": *true' && return 0
-	# HH500V-MANUAL-WWAN: hh500v-wwan-up sets wwan0 up with raw ip(8), netifd
-	# never learns about it - accept a default route via wwan0 as online.
-	ip -4 route show default 2>/dev/null | grep -q 'dev wwan0' && return 0
-	return 1
+	ifstatus wwan 2>/dev/null | grep -q '"up": *true'
 }
 
 wifi_up() {
-	for i in /sys/class/net/phy*-ap0; do
-		[ -e "$i" ] || continue
-		[ "$(cat "$i/operstate" 2>/dev/null)" = "up" ] && return 0
+	for i in phy0-ap0 phy1-ap0; do
+		[ "$(cat /sys/class/net/$i/operstate 2>/dev/null)" = "up" ] && return 0
 	done
 	return 1
 }

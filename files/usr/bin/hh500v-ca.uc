@@ -46,10 +46,6 @@ function cell_lines() {
 		let line = trim(replace(rows[i], '\r', ''));
 		if (!length(line))
 			continue;
-		/* the file also contains the AT "OK" terminator and can contain
-		 * echoed commands - only keep real +ZCELLINFO lines */
-		if (!match(line, /ZCELLINFO/i))
-			continue;
 		push(out, line);
 		if (match(line, /NR5G/i))
 			nr++;
@@ -61,22 +57,7 @@ function cell_lines() {
 
 let c = cell_lines();
 let zsnt = kv(CFG, 'zsnt');
-let zsnt_pushed = kv(PUSHED, 'zsnt');
 let act = kv(CFG, 'act');
-
-/* hh500v-netmode.sh only records what it pushed in PUSHED, and the AT window
- * cache (CFG) does not necessarily contain a zsnt line, which used to make this
- * page print "未知" while `hh500v-netmode.sh status` knew the mode perfectly
- * well. Fall back to the pushed value, then to the uci copy of the setting. */
-if (!length(zsnt))
-	zsnt = zsnt_pushed;
-
-if (!length(zsnt)) {
-	let uci = readfile('/etc/config/qmodem');
-	if (uci)
-		match(uci, /option zsnt '([^']*)'/, function (m) { zsnt = m[1]; });
-}
-
 let head = substr(zsnt, 0, 2);
 
 let verdict, verdict_class;
@@ -111,13 +92,9 @@ let mode_ok = (head == '7,' || head == '8,' || head == '0,');
 let mode_text;
 
 if (head == '7,')
-	mode_text = '仅 5G（NR only）：SA 的 NR 聚合可用，但 NSA(EN-DC) 与 LTE CA 被禁';
+	mode_text = '仅 5G：SA 的 NR 聚合可用，但 NSA(EN-DC) 与 LTE CA 被禁';
 else if (head == '8,' || head == '0,')
-	mode_text = '允许 LTE+NR（' + zsnt + '）：SA、NSA(EN-DC)、LTE CA 都能用';
-else if (head == '6,')
-	mode_text = '仅 4G（LTE only）：' + zsnt;
-else if (head == '2,')
-	mode_text = '仅 3G：' + zsnt;
+	mode_text = '允许 LTE+NR：SA、NSA(EN-DC)、LTE CA 都能用';
 else
 	mode_text = '未设置或未知：' + (zsnt || '-');
 
@@ -165,7 +142,7 @@ printf('%J\n', {
 	csq: kv(CFG, 'csq'),
 	reg: kv(CFG, 'reg'),
 	zsnt: zsnt,
-	zsnt_pushed: zsnt_pushed,
+	zsnt_pushed: kv(PUSHED, 'zsnt'),
 	verdict: verdict,
 	verdict_class: verdict_class,
 	readiness: readiness

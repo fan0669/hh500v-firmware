@@ -48,11 +48,6 @@ fi
 # no software reboot on panic - let the hardware watchdog do it
 echo 0 >/proc/sys/kernel/panic 2>/dev/null
 echo 1 >/proc/sys/kernel/sysrq 2>/dev/null
-# Two syncs with a pause: with --now the teardown above was skipped, so this is
-# the only chance to get pending ubifs writes (uci commit, freshly copied files)
-# onto the flash. A panic with a dirty journal made the next boot fail once.
-sync
-sleep 1
 sync
 log "panicking now; expect the watchdog to reset the SoC in ~30 s"
 echo c >/proc/sysrq-trigger 2>/dev/null

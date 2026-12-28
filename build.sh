@@ -31,10 +31,9 @@ rm -rf openwrt
 case "$VERSION" in
   master)          git clone --depth 50 -b master       https://github.com/immortalwrt/immortalwrt openwrt ;;
   24.10-SNAPSHOT)  git clone --depth 50 -b openwrt-24.10 https://github.com/immortalwrt/immortalwrt openwrt ;;
-  24.10.6)         mkdir -p openwrt && git -C openwrt init -q && \
-                   git -C openwrt remote add origin https://github.com/immortalwrt/immortalwrt && \
-                   git -C openwrt fetch --depth 1 origin cf234f8de6d5 && \
-                   git -C openwrt checkout -q FETCH_HEAD ;;
+  24.10.6)         git clone --filter=blob:none --no-checkout https://github.com/immortalwrt/immortalwrt openwrt || \
+                   git clone --no-checkout https://github.com/immortalwrt/immortalwrt openwrt; \
+                   git -C openwrt checkout -q cf234f8de6d5 ;;
   *)               git clone --depth 1  -b "$VERSION"   https://github.com/immortalwrt/immortalwrt openwrt \
                      || git clone --depth 50 -b openwrt-24.10 https://github.com/immortalwrt/immortalwrt openwrt ;;
 esac
@@ -44,11 +43,14 @@ cd openwrt
 if [ "$VERSION" != "master" ]; then
   git config user.email ci@local; git config user.name ci
   for sha in ac8b5526bc 12fd85eb79 30378ffea4; do
-    echo "==> cherry-pick $sha"
-    git fetch --depth 50 https://github.com/openwrt/openwrt.git "$sha"
-    git cherry-pick -3 --no-commit FETCH_HEAD || {
-      echo "!!! $sha 冲突，见 patches/README.md"; exit 1; }
-    git commit -m "backport $sha" || true
+    echo "==> backport $sha"
+    curl -sSL "https://github.com/openwrt/openwrt/commit/$sha.patch" -o "/tmp/$sha.patch"
+    if ! git am -3 "/tmp/$sha.patch"; then
+      echo "!! git am failed, fallback to git apply -3"
+      git am --abort 2>/dev/null || true
+      git apply -3 "/tmp/$sha.patch"
+      git add -A && git commit -m "backport $sha" || true
+    fi
   done
   grep -q tcl_linkhub-hh500v target/linux/qualcommax/image/ipq807x.mk && echo "==> 设备已加入"
   echo "!!! 注意：24.10 是内核 6.6，缺 MHI IRQ 修复，5G 可能不稳"

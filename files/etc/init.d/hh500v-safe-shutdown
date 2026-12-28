@@ -1,35 +1,23 @@
 #!/bin/sh /etc/rc.common
-# HH500V shutdown helper - polite teardown only.
+# HH500V safe shutdown helper.
 #
-# Do NOT panic from here. Measured four times on 2026-11-07: a panic triggered
-# from inside procd's shutdown path does *not* produce a working reset - the box
-# came back after 499 s / 915 s instead of the 127 s a panic from a healthy
-# system takes. By the time K scripts run, procd has already closed (disarmed)
-# /dev/watchdog, and the SoC cannot reset itself, so the panic just adds a dead
-# kernel on top of a hung shutdown.
+# Background: on this image, rebooting while the MBIM data session is up can
+# hang the shutdown path; the kernel watchdog then resets the box and the
+# vendor bootloader falls into its "dump all RAM over TFTP" recovery mode,
+# which looks like a brick until power is removed.
 #
-# The working way to reboot this box is /usr/bin/hh500v-reboot.sh (or the
-# "重启设备" button on the HH500V pages): sync + panic while procd is still alive
-# and the watchdog armed -> qcom_wdt resets the SoC in ~30 s -> back on the LAN
-# in ~127 s. `reboot`, `reboot -f`, SysRq-b and LuCI's 系统->重启 all take the
-# broken reboot(2) path and hang for ~8 minutes.
-#
-# What this script does is only the tidying up: stop the MBIM session and the two
-# pty proxies before netifd/usb/mhi go down, so that a lazy shutdown at least
-# does not leave the modem wedged.
+# This script runs early in the shutdown sequence and tears the modem session
+# down in a controlled way, so `reboot`/`poweroff` finishes normally.
 
 START=96
-STOP=96
+STOP=04
 USE_PROCD=0
 
 stop() {
-	# Tell hh500v-modem-guard.sh that the module is *supposed* to disappear now,
-	# otherwise it would see the endpoint go away and panic in the middle of a
-	# normal shutdown.
-	: >/tmp/hh500v-shutting-down
+	# 1. keep the watchdog from touching things while we shut down
+	[ -x /usr/bin/wan-watchdog.sh ] && rm -f /tmp/wan-watch.cnt 2>/dev/null
 
-	rm -f /tmp/wan-watch.cnt 2>/dev/null
-
+	# 2. bring the MBIM session down politely (bounded wait)
 	if [ -x /sbin/ifdown ]; then
 		( ifdown wwan ) >/dev/null 2>&1 &
 		_pid=$!
@@ -42,9 +30,13 @@ stop() {
 		kill -9 $_pid 2>/dev/null
 	fi
 
+	# 3. release the MBIM control channel so umbim/netifd do not race on exit
 	killall -q umbim 2>/dev/null
 	sleep 1
 
+	# 3b. stop the two pty proxies and drop their bind mounts. If they are still
+	# alive when the drivers shut down, the reboot sometimes never completes
+	# (box stays powered, no network, needs a power cycle). See hh500v-reboot.sh.
 	for _s in hh500v-atgw hh500v-mbimprox; do
 		[ -x /etc/init.d/$_s ] && /etc/init.d/$_s stop >/dev/null 2>&1
 	done
@@ -54,6 +46,7 @@ stop() {
 		grep -q " $_m " /proc/mounts 2>/dev/null && umount "$_m" 2>/dev/null
 	done
 
+	# 4. flush so the overlay is consistent on the next boot
 	sync
 	return 0
 }

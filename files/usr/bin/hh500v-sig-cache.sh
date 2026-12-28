@@ -9,7 +9,7 @@
 #
 # Why every value is optional: this GM800 answers only a subset of the usual
 # Qualcomm AT surface (AT+ZSWITCH?, AT+ZSNT?, AT+ZCELLINFO? answer nothing at
-# all, AT+CGSN fails). So each probe is independent and only a parsed answe
+# all, AT+CGSN fails). So each probe is independent and only a parsed answer
 # updates the cache - a missing answer leaves the previous value alone.
 #
 # Keys written (all plain numbers/dBm, the gateway does the AT formatting):
@@ -26,7 +26,7 @@
 CFG=/etc/hh500v-modem-cfg
 OUT=/tmp/sig-probe.out
 LOCK=/var/lock/hh500v-at.lock
-# raw AT+ZCELLINFO? reply, one line per camped cell - the only hint at carrie
+# raw AT+ZCELLINFO? reply, one line per camped cell - the only hint at carrier
 # aggregation this firmware gives us (see hh500v-ca.sh)
 CELLS=/etc/hh500v-cells.txt
 
@@ -96,7 +96,7 @@ fi
 #   +ZCELLINFO: NR5G: tac: 0X835500,pci: 948,band : 78,cell_id: 0,
 #               freq: 633984,mcc: 460,mnc: 01,imsi: ...,rsrp: -70,
 #               rsrq: -11,sinr: 27
-# AT+QENG="servingcell" / AT+CPSI? / AT+CGCELLINFO? stay in the list for othe
+# AT+QENG="servingcell" / AT+CPSI? / AT+CGCELLINFO? stay in the list for other
 # modems, but ZCELLINFO goes first.  Everything is retried: early in the boot
 # window the module has often not camped yet and answers with nothing, which is
 # exactly why the first runs cached no cell info at all.
@@ -108,16 +108,7 @@ cell_parse() {
 	esac
 	say "cell -> $(echo "$r" | tr -d '\n' | cut -c1-200)"
 	pci=$(echo "$r" | sed -n 's/.*[Pp][Cc][Ii][ ":=,]*\([0-9]\{1,4\}\).*/\1/p' | head -1)
-	# Not camped yet: the module still answers AT+ZCELLINFO?, just with
-	#   pci: 0, band : 0, freq: 0, rsrp: -, sinr: 0
-	# Treating that as success is what poisoned the cache after a cold boot
-	# (3ginfo showed RSSI only and PCC/SCC empty). A real cell always has a
-	# non-zero PCI, so keep retrying until we see one.
-	if [ -z "$pci" ] || [ "$pci" = "0" ]; then
-		say "cell: not camped yet (pci=${pci:-none})"
-		return 2
-	fi
-	kvset pci "$pci"
+	[ -n "$pci" ] && kvset pci "$pci"
 	# freq: 633984 (NR-ARFCN) or earfcn: 1850
 	arfcntmp=$(echo "$r" | grep -o -i '\(e\)\{0,1\}arfcn[ ":=,]*[0-9]*' | head -1)
 	[ -z "$arfcntmp" ] && arfcntmp=$(echo "$r" | grep -o -i '[a-z]*freq[ ":=,]*[0-9]*' | head -1)
@@ -149,7 +140,7 @@ cell_parse() {
 }
 
 cell_done=""
-for try in 1 2 3 4 5 6 7 8 9 10; do
+for try in 1 2 3 4 5 6; do
 	for cmd in 'AT+ZCELLINFO?' 'AT+QENG="servingcell"' 'AT+CPSI?' 'AT+CGCELLINFO?'; do
 		r=$(ask "$cmd")
 		if cell_parse "$r"; then
@@ -160,9 +151,9 @@ for try in 1 2 3 4 5 6 7 8 9 10; do
 	[ -n "$cell_done" ] && break
 	say "cell retry $try: nothing yet"
 	# the module only answers once it has camped, so give it time
-	[ "$try" -lt 10 ] && sleep 8
+	[ "$try" -lt 6 ] && sleep 6
 done
-[ -n "$cell_done" ] || say "cell: no serving cell info after 10 tries"
+[ -n "$cell_done" ] || say "cell: no serving cell info after 6 tries"
 
 # ---- which radio access technology are we actually on ----------------------
 # AT+ZPAS? is the one vendor command this module does answer.
