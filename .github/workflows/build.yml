@@ -46,13 +46,17 @@ jobs:
 
       - name: Force old-binding DTS (6.6 compatible)
         run: |
-          U=https://raw.githubusercontent.com/openwrt/openwrt/ac8b5526bc/target/linux/qualcommax/files/arch/arm64/boot/dts/qcom/ipq8072-linkhub-hh500v.dts
+          set -e
           D=openwrt/target/linux/qualcommax/files/arch/arm64/boot/dts/qcom/ipq8072-linkhub-hh500v.dts
-          curl -sSL "$U" -o "$D"
-          echo "=== old binding markers (expect >0) ==="
+          # Vendored copy of openwrt/openwrt@ac8b5526bc old-binding DTS. A live curl here
+          # once got a non-DTS body (run 52175068723 -> dtc 2.1-2 syntax error), so no network.
+          cp port/dts/ipq8072-linkhub-hh500v.dts "$D"
+          echo "=== old binding markers (expect 2) ==="
           grep -c "dp6_syn\|qcom,port_phyinfo" "$D" || true
           echo "=== new binding markers (expect 0) ==="
-          grep -c "uniphy0" "$D" || echo 0
+          if grep -q "uniphy0" "$D"; then echo "!! new-binding DTS"; exit 1; fi
+          grep -q "/dts-v1/;" "$D"
+          echo "DTS ok: $(wc -c < "$D") bytes"
 
       - name: MHI stays modular (do NOT build MHI into vmlinux)
         run: |
